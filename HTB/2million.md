@@ -1,24 +1,25 @@
-* Dificultad: EasyPeasy
+Esta máquina corresponde a una aplicación web de Hack The Box enfocada en la manipulación de APIs, mediante la cual se logró la intrusión inicial. La escalada de privilegios se realizó aprovechando una vulnerabilidad relacionada con FUSE y OverlayFS (CVE-2023-0386).
 
-Esta máquina corresponde a la aplicación web de HTB. Con esta máquina aprendí a manipular APIs y resultó entretenido. Ahora bien, por mi propia cuenta logré la intrusión. La escalada de privilegios la obtuve al ejecutar un PoC de un CVE que no recuerdo jaja, pero está relacionado con el FUSE. Esto lo analizaré luego.
+**Dificultad:** Easy
 
-CVE-2023-0386 OverlayFS
-CVE-2023-4911
+**Vulnerabilidades identificadas:**
+- CVE-2023-0386 (OverlayFS)
+- CVE-2023-4911
 
-FUSE (File System in User Space)
+**Mecanismo de escalada de privilegios con FUSE (File System in User Space):**
 
-1. Create a FUSE (File System in User Space) file system. This virtual file system is backed by a piece of code making it appear as if it contains a single binary that is owned by root (UID 0) and has the SUID bit set. This step requires FUSE, as we do not have the permissions to `chmod root:root` and `chmod +s` on the real file system (which, as explained in [a previous section](https://securitylabs.datadoghq.com/articles/overlayfs-cve-2023-0386/#the-suid-bit), requires the user to be root).
-2. Enter a new "user" and "mount" namespace using the `unshare` system call. The sole purpose of this step is to allow us to use `mount` in the next step to create our overlay file system (which normally requires the user to be root).
-3. Create a new OverlayFS mount, with:
+1. Crear un sistema de archivos virtual mediante FUSE respaldado por código que simule contener un único binario propiedad de `root` (UID 0) con el bit SUID activado. Esto es necesario dado que un usuario sin privilegios no puede ejecutar `chmod root:root` ni `chmod +s` en el sistema de archivos real.
 
-- as the "lower" directory, the FUSE file system created in step 1
-- as the "upper" directory, a world-writable directory such as `/tmp`.
+2. Ingresar a un nuevo espacio de nombres de usuario (`user namespace`) y de montaje (`mount namespace`) mediante la llamada al sistema `unshare`, con el objetivo de obtener permisos para ejecutar `mount` y crear un sistema de archivos OverlayFS.
+    
+3. Crear un montaje OverlayFS definiendo:
+    - **Directorio `lower`:** el sistema de archivos FUSE creado en el paso 1.
+    - **Directorio `upper`:** un directorio con permisos de escritura global, como `/tmp`.
+    
+4. Forzar la copia del binario SUID desde el sistema de archivos OverlayFS hacia el directorio `upper` (por ejemplo, ejecutando `touch` sobre el archivo). Ante esta acción, el kernel:
+    - Detecta la modificación en el sistema de archivos OverlayFS.
+    - Lee el binario desde el sistema de archivos FUSE.
+    - Interpreta que el archivo posee el bit SUID activo y pertenece a `root` (UID 0), según lo reportado por FUSE.
+    - Escribe el archivo conservando dichas propiedades en el directorio `upper` (`/tmp`).
 
-4. Trigger a copy of our SUID binary from the overlay file system to the "upper" directory—for instance, by running `touch` on it. The kernel will:
-
-- catch the file change on the overlay file system
-- read the malicious binary from our FUSE file system
-- consider that it has the SUID bit set and is owned by root (UID 0), since our FUSE file system tells it so
-- **write the file with the same properties** to the "upper" directory, in our case `/tmp`.
-
-At this point, we are left with a SUID binary owned by root in /tmp—all we need to do is exit the user namespace created in step 2 and execute the binary, allowing us to escalate to super admin privileges.
+Una vez generado el binario SUID propiedad de `root` en `/tmp`, basta con salir del `user namespace` creado en el paso 2 y ejecutar el binario para obtener privilegios de superusuario.
